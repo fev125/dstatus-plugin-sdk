@@ -19,25 +19,6 @@
     });
   }
 
-  function fmtTime(ms) {
-    if (!ms) return "尚未检查";
-    var d = new Date(ms);
-    var p = function (n) {
-      return String(n).padStart(2, "0");
-    };
-    return (
-      d.getFullYear() +
-      "-" +
-      p(d.getMonth() + 1) +
-      "-" +
-      p(d.getDate()) +
-      " " +
-      p(d.getHours()) +
-      ":" +
-      p(d.getMinutes())
-    );
-  }
-
   function badge(daysLeft) {
     var tone, text;
     if (daysLeft < 0) {
@@ -69,7 +50,7 @@
       (data.total != null ? "共 " + data.total + " 个节点 · " : "") +
       items.length +
       " 个即将到期 · 上次检查 " +
-      fmtTime(data.checkedAt);
+      (data.checkedTime || "尚未检查");
 
     if (items.length === 0) {
       table.hidden = true;
@@ -117,7 +98,7 @@
     showAlert("");
     try {
       var r = await DStatusPlugin.api("GET", "/expiring");
-      if (r.status === 200) render(r.json);
+      if (r.json && r.json.success === true) render(r.json.data);
       else showAlert(errorText(r));
     } catch (e) {
       showAlert("加载失败：" + (e && e.message ? e.message : e));
@@ -131,17 +112,18 @@
     showAlert("");
     try {
       var r = await DStatusPlugin.api("POST", "/check");
-      if (r.status === 200) {
-        render(r.json);
-        var n = Array.isArray(r.json.newlyEntered) ? r.json.newlyEntered.length : 0;
-        DStatusPlugin.toast(
+      if (r.json && r.json.success === true) {
+        var data = r.json.data;
+        render(data);
+        var n = data.newlyEntered;
+        var notice = data.notification;
+        var result =
           n > 0
-            ? "检查完成，新增 " +
-                n +
-                " 个进入提醒窗口的节点" +
-                (r.json.notified ? "，已发通知" : "")
-            : "检查完成，没有新进入提醒窗口的节点",
-          "success"
+            ? "检查完成，新增 " + n + " 个进入提醒窗口的节点"
+            : "检查完成，没有新进入提醒窗口的节点";
+        DStatusPlugin.toast(
+          notice ? result + "，" + notice.message : result,
+          notice && !notice.delivered && !notice.held ? "warning" : "success"
         );
       } else {
         showAlert(errorText(r));

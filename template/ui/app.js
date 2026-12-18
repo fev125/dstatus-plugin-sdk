@@ -16,6 +16,10 @@
     return r.json.data;
   }
 
+  function businessTime(ms) {
+    return new Date(ms + data.offsetMinutes * 60000).toISOString().slice(0, 19).replace("T", " ");
+  }
+
   function render() {
     var s = data.settings;
     app.innerHTML =
@@ -29,7 +33,7 @@
       "（" +
       (s.notify ? "超过即通知" : "不通知") +
       "）" +
-      (data.countedAt ? " · 上次统计 " + new Date(data.countedAt).toLocaleTimeString() : "") +
+      (data.countedAt ? " · 上次统计 " + businessTime(data.countedAt).slice(11) : "") +
       "</p></div>" +
       '<button type="button" class="ds-btn ds-btn--sm" data-action="count">现在统计</button></div>' +
       (data.offline.length
@@ -70,7 +74,7 @@
                 "</td><td>" +
                 esc(n.text) +
                 '</td><td class="ds-small ds-muted">' +
-                new Date(n.updatedAt).toLocaleString() +
+                businessTime(n.updatedAt) +
                 '</td><td><button type="button" class="ds-btn ds-btn--sm ds-btn--ghost" data-action="remove">删除</button></td></tr>'
               );
             })
@@ -89,8 +93,12 @@
     if (!btn) return;
     try {
       if (btn.dataset.action === "count") {
-        await api("POST", "/count", {});
-        DStatusPlugin.toast("已统计", "success");
+        var result = await api("POST", "/count", {});
+        var notice = result.notification;
+        DStatusPlugin.toast(
+          notice ? "已统计，" + notice.message : "已统计",
+          notice && !notice.delivered && !notice.held ? "warning" : "success"
+        );
         await load();
       }
       if (btn.dataset.action === "remove") {

@@ -1,3 +1,5 @@
 *.zip
-node_modules/
+# 投稿按 Git 提交取包，plugins/<id>/ 随包带的依赖也需要提交。
+/node_modules/
+.dstatus/
 .DS_Store

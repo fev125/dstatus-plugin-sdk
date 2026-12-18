@@ -26,7 +26,7 @@
   },
   "contributes": {
     "pages": [
-      { "id": "main", "title": "节点备注", "icon": "extension", "entry": "ui/index.html", "menu": { "group": "tools" } }
+      { "id": "main", "title": "节点备注", "icon": "extension", "entry": "ui/index.html" }
     ],
     "notificationEvents": [
       { "key": "offlineOverThreshold", "title": "离线节点超过阈值", "desc": "每分钟统计一次，离线数超过设置的阈值时发一次，恢复后再发可再触发" }
@@ -36,7 +36,7 @@
         "name": "node_notes_list",
         "title": "读取节点备注",
         "category": "read",
-        "description": "列出所有节点备注（sid、节点名、备注、更新时间）",
+        "description": "返回备注总数及最近更新的前 50 条（sid、节点名、备注、更新时间）",
         "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
       },
       {
@@ -48,8 +48,8 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "sid": { "type": "string", "minLength": 1, "maxLength": 64, "description": "节点 sid" },
-            "text": { "type": "string", "maxLength": 200, "description": "备注内容，空字符串删除" }
+            "sid": { "title": "节点", "type": "string", "minLength": 1, "maxLength": 64, "description": "节点 sid" },
+            "text": { "title": "备注内容", "type": "string", "maxLength": 200, "description": "备注内容，空字符串删除" }
           },
           "required": ["sid", "text"],
           "additionalProperties": false
@@ -59,7 +59,7 @@
         "name": "node_notes_offline",
         "title": "统计离线节点",
         "category": "read",
-        "description": "返回当前离线节点数量与名单，以及最近一次统计时间",
+        "description": "返回离线节点总数、前 50 台离线节点和最近一次统计时间",
         "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
       }
     ]

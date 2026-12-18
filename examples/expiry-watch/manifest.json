@@ -27,8 +27,7 @@
       {
         "id": "main",
         "title": "到期提醒",
-        "entry": "ui/index.html",
-        "menu": { "group": "servers" }
+        "entry": "ui/index.html"
       }
     ],
     "notificationEvents": [
@@ -43,11 +42,12 @@
         "name": "expiry_watch_list",
         "title": "列出即将到期的节点",
         "category": "read",
-        "description": "返回当前提醒天数 N 以及 N 天内到期（含已过期）的节点：名称、到期时间、剩余天数。不改变任何状态。",
+        "description": "返回当前提醒天数 N 、N 天内到期（含已过期）的节点总数，以及最早到期的前 50 台的名称、到期时间和剩余天数。不改变任何状态。",
         "inputSchema": {
           "type": "object",
           "properties": {
             "refresh": {
+              "title": "重新检查",
               "type": "boolean",
               "description": "true 时立即重新检查一次再返回；缺省返回上一次检查结果",
               "default": false
@@ -66,6 +66,7 @@
           "type": "object",
           "properties": {
             "days": {
+              "title": "提前提醒天数",
               "type": "integer",
               "minimum": 1,
               "maximum": 365,

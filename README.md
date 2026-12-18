@@ -8,28 +8,27 @@
 
 | 路径 | 内容 |
 |---|---|
-| `AGENTS.md` | 给替你写插件的 AI agent 的说明（先读什么、热更新怎么看结果、哪些事要找人） |
-| `docs/开发指南.md` | 完整说明：清单、能力（ctx）与权限、后台页面、AI 工具、设置表单、升级迁移、自测 |
+| `AGENTS.md` | 给替你写插件的 AI agent 的说明（必读顺序、哪些步骤要找人、规矩） |
+| `docs/开发指南.md` | 完整说明：清单、能力（ctx）与权限、后台页面、AI 工具、设置表单、升级迁移、自测与热更新 |
 | `docs/审核标准.md` | 上架官方插件市场要过的检查，动手前先看一遍 |
 | `docs/投稿.md` | 怎么投稿、怎么更新 |
 | `docs/图标清单.md` | 清单与页面能用的图标 |
 | `docs/后台入口与AI工具索引.md` | 主控自带的功能页与 AI 工具，动手前先查，别重复做 |
+| `docs/ui-sdk/v1/` | 页面 SDK 类型声明（`dstatus-plugin-ui.d.ts`）与设计套件样式（`kit.css`）的只读副本，没有主控也能查 |
 | `template/` | 样板「节点备注」：每样能力用一次，复制改名就能开始 |
 | `examples/expiry-watch/` | 更接近真实插件的例子「到期提醒」 |
 | `plugins/` | 你的插件放这里，一个插件一个目录 |
-| `submissions/` | 投稿单 |
+| `submissions/` | 投稿单模板与投稿记录 |
 
-## 从零到投稿
+## 起步与导航
 
-1. 读 `docs/开发指南.md` 第 1–5 节，知道插件长什么样、能用哪些能力。
-2. 复制样板：`cp -R template plugins/<你的 id>`，改 `manifest.json` 的 `id`、`name`、`description`、`author`，删掉用不到的权限、页面、工具。`id` 小写字母开头，不能以 `dstatus-` 开头。
-3. 在你自己的主控上打开开发者模式，「安装开发包」填 `plugins/<你的 id>` 的绝对路径（指南第 10 节）。
-4. 改代码、保存，主控约 1 秒内自动重新安装；结果看 `plugins/<你的 id>/.dstatus/last-reload.json`，页面改动刷新浏览器即可，日志在后台「日志管理」搜来源 `plugin:<你的 id>`。
-5. 对照 `docs/审核标准.md` 自查，给插件写 `README.md`（写法看 `template/README.md`）。
-6. 按 `docs/投稿.md` 投稿。
+1. 读 `docs/开发指南.md`：**第 1–5 节必读**；用到后台页面、AI 工具、设置表单、升级迁移时**必读第 6–9 节**。
+2. 复制 `template/` 到 `plugins/<你的 id>/` 起步，或参考 `examples/expiry-watch/`。
+3. 在主控后台「插件」页开启开发者模式，把插件文件夹放进数据目录的 `dev-plugins/`（Docker 默认部署为宿主机上的 `data/dev-plugins/<你的 id>/`）。插件自动安装，修改这个文件夹里的代码会热更新；查看状态与日志见开发指南第 10 节。
+4. 对照 `docs/审核标准.md` 自查，给插件写 `README.md`（写法看 `template/README.md`），按 `docs/投稿.md` 投稿。
 
 ## 约定
 
 - 协议版本固定 `2`。主控新增能力时会写明从哪个版本起有，用清单的 `engines.dstatus` 声明最低版本。
-- 后台页面引用主控提供的 `/plugin-ui-sdk/v1/` 设计套件与页面 SDK，类型声明在 `/plugin-ui-sdk/v1/dstatus-plugin-ui.d.ts`。
+- 后台页面引用主控提供的 `/plugin-ui-sdk/v1/` 设计套件与页面 SDK；离线查阅类型声明与样式类看 `docs/ui-sdk/v1/dstatus-plugin-ui.d.ts` 与 `docs/ui-sdk/v1/kit.css`（只读副本，与运行中主控一致）。
 - `template/` 与 `examples/` 的代码可以随意复制修改（MIT）。
