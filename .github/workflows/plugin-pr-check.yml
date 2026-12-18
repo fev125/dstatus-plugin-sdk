@@ -1,0 +1,60 @@
+name: Plugin Submission Verification
+
+on:
+  pull_request:
+    paths:
+      - "plugins/**"
+      - "submissions/**"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-plugin-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install DStatus CLI
+        run: npm i --no-save --no-audit --no-fund dstatus@latest
+
+      - name: Verify changed plugin directories
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { execFileSync } = require("node:child_process");
+
+          const base = process.env.GITHUB_BASE_REF || "main";
+          const changed = execFileSync("git", ["diff", "--name-only", "origin/" + base + "...HEAD", "--", "plugins/"], { encoding: "utf8" })
+            .split(/\r?\n/)
+            .filter(Boolean);
+
+          const dirs = new Set();
+          for (const rel of changed) {
+            const parts = rel.split("/");
+            if (parts.length >= 3 && parts[0] === "plugins") {
+              const pluginDir = path.join("plugins", parts[1]);
+              if (fs.existsSync(path.join(pluginDir, "manifest.json"))) dirs.add(pluginDir);
+            }
+          }
+
+          if (!dirs.size) {
+            console.log("未检测到新增或修改的插件目录。");
+            process.exit(0);
+          }
+
+          for (const dir of dirs) {
+            console.log("正在校验插件目录:", dir);
+            execFileSync("npx", ["dstatus", "plugin", "check", dir], { stdio: "inherit" });
+            execFileSync("npx", ["dstatus", "plugin", "smoke", dir], { stdio: "inherit" });
+          }
+          EOF

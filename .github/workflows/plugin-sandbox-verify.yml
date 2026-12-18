@@ -1,0 +1,337 @@
+name: Plugin Sandbox Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Public GitHub repository URL (https://github.com/<owner>/<repo>)"
+        required: true
+        type: string
+      commit:
+        description: "Locked 40-character Git commit SHA"
+        required: true
+        type: string
+      submission_id:
+        description: "Market submission ID"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  sandbox-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      artifact_name: ${{ steps.validate.outputs.artifact_name }}
+      passed: ${{ steps.verify.outputs.passed }}
+    steps:
+      - name: Validate dispatch inputs
+        id: validate
+        env:
+          REPO_URL: ${{ github.event.inputs.repo }}
+          COMMIT_SHA: ${{ github.event.inputs.commit }}
+          SUBMISSION_ID: ${{ github.event.inputs.submission_id }}
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          const repo = String(process.env.REPO_URL || "").trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+          const commit = String(process.env.COMMIT_SHA || "").trim();
+          const submissionId = String(process.env.SUBMISSION_ID || "").trim();
+
+          const repoMatch = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(repo);
+          if (!repoMatch || repoMatch[1] === "." || repoMatch[1] === ".." || repoMatch[2] === "." || repoMatch[2] === "..") {
+            throw new Error("Invalid repo URL: " + repo);
+          }
+          if (!/^[0-9a-fA-F]{40}$/.test(commit)) {
+            throw new Error("Invalid 40-char commit SHA: " + commit);
+          }
+          if (!/^[A-Za-z0-9._-]{1,80}$/.test(submissionId)) {
+            throw new Error("Invalid submission_id: " + submissionId);
+          }
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            "repo=" + repo + "\ncommit=" + commit.toLowerCase() + "\nsubmission_id=" + submissionId + "\nartifact_name=plugin-sandbox-result-" + submissionId + "\n"
+          );
+          EOF
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install DStatus CLI (isolated)
+        run: |
+          mkdir -p /tmp/ds-tools
+          npm i --prefix /tmp/ds-tools --no-save --no-audit --no-fund dstatus@latest
+
+      - name: Shallow clone locked commit
+        env:
+          REPO_URL: ${{ steps.validate.outputs.repo }}
+          COMMIT_SHA: ${{ steps.validate.outputs.commit }}
+        run: |
+          rm -rf "$RUNNER_TEMP/plugin-src"
+          mkdir -p "$RUNNER_TEMP/plugin-src"
+          cd "$RUNNER_TEMP/plugin-src"
+          git init -q
+          git -c core.hooksPath=/dev/null remote add origin "$REPO_URL"
+          git -c core.hooksPath=/dev/null fetch --depth 1 origin "$COMMIT_SHA"
+          git -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
+
+      - name: Static check, isolated Worker smoke test & deterministic pack
+        id: verify
+        env:
+          REPO_URL: ${{ steps.validate.outputs.repo }}
+          COMMIT_SHA: ${{ steps.validate.outputs.commit }}
+          SUBMISSION_ID: ${{ steps.validate.outputs.submission_id }}
+          SRC_DIR: ${{ runner.temp }}/plugin-src
+          OUT_DIR: ${{ runner.temp }}/plugin-sandbox-artifacts
+          DS_BIN: /tmp/ds-tools/node_modules/.bin/dstatus
+        run: |
+          node <<'EOF'
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { spawnSync } = require("node:child_process");
+
+          const srcDir = process.env.SRC_DIR;
+          const outDir = process.env.OUT_DIR;
+          const dsBin = process.env.DS_BIN;
+          const packOutDir = path.join(outDir, "out");
+          fs.rmSync(outDir, { recursive: true, force: true });
+          fs.mkdirSync(packOutDir, { recursive: true });
+
+          const sha256File = (filePath) =>
+            crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+
+          const writeOutputs = (meta, report, smoke) => {
+            fs.writeFileSync(path.join(outDir, "report.json"), JSON.stringify(report, null, 2) + "\n");
+            fs.writeFileSync(path.join(outDir, "smoke.json"), JSON.stringify(smoke, null, 2) + "\n");
+            fs.writeFileSync(path.join(outDir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "passed=" + (meta.ok ? "true" : "false") + "\n");
+          };
+
+          const detectPluginDir = (repoRoot) => {
+            if (fs.existsSync(path.join(repoRoot, "manifest.json"))) return repoRoot;
+            const pluginsRoot = path.join(repoRoot, "plugins");
+            if (fs.existsSync(pluginsRoot) && fs.statSync(pluginsRoot).isDirectory()) {
+              const found = [];
+              for (const entry of fs.readdirSync(pluginsRoot, { withFileTypes: true })) {
+                if (!entry.isDirectory()) continue;
+                const candidate = path.join(pluginsRoot, entry.name);
+                if (fs.existsSync(path.join(candidate, "manifest.json"))) found.push(candidate);
+              }
+              if (found.length === 1) return found[0];
+              if (found.length > 1) throw new Error("仓库 plugins/ 下存在多个插件目录，无法自动定位单个投稿插件");
+            }
+            throw new Error("找不到 manifest.json（请放在仓库根目录或唯一 plugins/<id>/ 目录下）");
+          };
+
+          const baseMeta = {
+            schemaVersion: 1,
+            kind: "plugin",
+            submission_id: process.env.SUBMISSION_ID,
+            repo: process.env.REPO_URL,
+            commit: process.env.COMMIT_SHA,
+            verified_at: new Date().toISOString(),
+            ok: false,
+            stage: "init",
+            error: null,
+            manifest: null,
+            securitySummary: null,
+            zip: null
+          };
+
+          let pluginDir;
+          try {
+            pluginDir = detectPluginDir(srcDir);
+          } catch (error) {
+            baseMeta.stage = "locate";
+            baseMeta.error = error.message;
+            writeOutputs(baseMeta, { ok: false, issues: [{ severity: "error", code: "MANIFEST_MISSING", message: error.message }] }, null);
+            process.exit(1);
+          }
+
+          let rawManifest = null;
+          try {
+            rawManifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8"));
+            const perms = Array.isArray(rawManifest.permissions) ? rawManifest.permissions : [];
+            const writeTools = ((rawManifest.contributes && rawManifest.contributes.tools) || [])
+              .filter((t) => t && t.category === "write")
+              .map((t) => t.name);
+            const outboundHosts = perms
+              .filter((p) => typeof p === "string" && p.startsWith("net:outbound:"))
+              .map((p) => p.slice("net:outbound:".length));
+            const highRiskGrants = [
+              ...perms.filter((p) => p === "secrets" || p === "http:admin" || p === "pages" || String(p).startsWith("net:outbound:")),
+              ...writeTools.map((name) => "tools:write:" + name)
+            ];
+            baseMeta.manifest = {
+              id: rawManifest.id || null,
+              version: rawManifest.version || null,
+              name: rawManifest.name || null,
+              description: rawManifest.description || null,
+              author: rawManifest.author || null,
+              license: rawManifest.license || null,
+              engines: rawManifest.engines || null
+            };
+            baseMeta.securitySummary = {
+              permissions: perms,
+              highRiskGrants,
+              outboundHosts,
+              writeTools,
+              pagesCount: ((rawManifest.contributes && rawManifest.contributes.pages) || []).length
+            };
+          } catch (error) {
+            baseMeta.stage = "manifest";
+            baseMeta.error = "manifest.json 解析失败: " + error.message;
+          }
+
+          const checkRun = spawnSync(dsBin, ["plugin", "check", pluginDir, "--json"], { encoding: "utf8" });
+          let checkReport = null;
+          try {
+            checkReport = JSON.parse(checkRun.stdout || "{}");
+          } catch (_) {
+            checkReport = { ok: false, rawStdout: checkRun.stdout, rawStderr: checkRun.stderr };
+          }
+          if (checkRun.status !== 0 || !checkReport.ok) {
+            baseMeta.stage = "static-check";
+            baseMeta.error = "插件静态体检未通过";
+            writeOutputs(baseMeta, checkReport, null);
+            process.exit(1);
+          }
+
+          const smokeRun = spawnSync(dsBin, ["plugin", "smoke", pluginDir, "--json"], { encoding: "utf8" });
+          let smokeReport = null;
+          try {
+            smokeReport = JSON.parse(smokeRun.stdout || "{}");
+          } catch (_) {
+            smokeReport = { ok: false, rawStdout: smokeRun.stdout, rawStderr: smokeRun.stderr };
+          }
+          if (smokeRun.status !== 0 || !smokeReport.ok) {
+            baseMeta.stage = "smoke";
+            baseMeta.error = "插件隔离冒烟未通过";
+            writeOutputs(baseMeta, checkReport, smokeReport);
+            process.exit(1);
+          }
+
+          const packRun = spawnSync(dsBin, ["plugin", "pack", pluginDir, "--out", packOutDir], { encoding: "utf8" });
+          if (packRun.status !== 0) {
+            baseMeta.stage = "pack";
+            baseMeta.error = (packRun.stderr || packRun.stdout || "打包失败").trim();
+            writeOutputs(baseMeta, checkReport, smokeReport);
+            process.exit(1);
+          }
+
+          const zips = fs.readdirSync(packOutDir).filter((f) => f.endsWith(".zip"));
+          if (zips.length !== 1) {
+            baseMeta.stage = "pack";
+            baseMeta.error = "打包产物数量异常: " + zips.length;
+            writeOutputs(baseMeta, checkReport, smokeReport);
+            process.exit(1);
+          }
+          const zipFile = zips[0];
+          const zipPath = path.join(packOutDir, zipFile);
+          baseMeta.ok = true;
+          baseMeta.stage = "done";
+          baseMeta.zip = {
+            filename: zipFile,
+            bytes: fs.statSync(zipPath).size,
+            sha256: sha256File(zipPath)
+          };
+          writeOutputs(baseMeta, checkReport, smokeReport);
+          EOF
+
+      - name: Upload sandbox verification artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.validate.outputs.artifact_name }}
+          path: ${{ runner.temp }}/plugin-sandbox-artifacts
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-artifact:
+    needs: sandbox-verify
+    if: always() && needs.sandbox-verify.outputs.passed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Download sandbox artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sandbox-verify.outputs.artifact_name }}
+          path: ./downloaded-artifact
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install DStatus CLI (clean runner)
+        run: |
+          mkdir -p /tmp/ds-verify
+          npm i --prefix /tmp/ds-verify --no-save --no-audit --no-fund dstatus@latest
+
+      - name: Independently verify zip integrity, static check & smoke test
+        env:
+          DS_BIN: /tmp/ds-verify/node_modules/.bin/dstatus
+        run: |
+          node <<'EOF'
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { execFileSync } = require("node:child_process");
+
+          const root = path.resolve("./downloaded-artifact");
+          const dsBin = process.env.DS_BIN;
+
+          const walk = (dir, prefix = "") => {
+            const out = [];
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (entry.isSymbolicLink()) throw new Error("Artifact contains symlink: " + entry.name);
+              const rel = prefix ? prefix + "/" + entry.name : entry.name;
+              const abs = path.join(dir, entry.name);
+              if (entry.isDirectory()) out.push(...walk(abs, rel));
+              else if (entry.isFile()) out.push(rel);
+            }
+            return out;
+          };
+
+          const files = walk(root);
+          for (const rel of files) {
+            if (rel === "meta.json" || rel === "report.json" || rel === "smoke.json") continue;
+            if (/^out\/[a-z][a-z0-9-]{1,39}-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\.zip$/.test(rel)) continue;
+            throw new Error("Unexpected artifact file: " + rel);
+          }
+
+          const meta = JSON.parse(fs.readFileSync(path.join(root, "meta.json"), "utf8"));
+          if (!meta.ok || !meta.zip || !meta.zip.filename || !meta.zip.sha256) {
+            throw new Error("meta.json incomplete or not ok");
+          }
+          const zipPath = path.join(root, "out", meta.zip.filename);
+          const actualSha = crypto.createHash("sha256").update(fs.readFileSync(zipPath)).digest("hex");
+          if (actualSha !== meta.zip.sha256) {
+            throw new Error("ZIP SHA-256 mismatch: expected=" + meta.zip.sha256 + " actual=" + actualSha);
+          }
+
+          const unpackDir = fs.mkdtempSync("/tmp/ds-plugin-verify-");
+          execFileSync("unzip", ["-q", zipPath, "-d", unpackDir]);
+          execFileSync(dsBin, ["plugin", "check", unpackDir, "--json"], { stdio: "inherit" });
+          execFileSync(dsBin, ["plugin", "smoke", unpackDir, "--json"], { stdio: "inherit" });
+
+          const verifiedDir = path.resolve("./verified-artifact");
+          fs.rmSync(verifiedDir, { recursive: true, force: true });
+          fs.cpSync(root, verifiedDir, { recursive: true });
+          EOF
+
+      - name: Upload clean-runner verified artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ needs.sandbox-verify.outputs.artifact_name }}
+          path: ./verified-artifact
+          if-no-files-found: error
+          retention-days: 7

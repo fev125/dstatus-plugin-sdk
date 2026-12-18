@@ -14,6 +14,7 @@
 | `docs/投稿.md` | 怎么投稿、怎么更新 |
 | `docs/图标清单.md` | 清单与页面能用的图标 |
 | `docs/后台入口与AI工具索引.md` | 主控自带的功能页与 AI 工具，动手前先查，别重复做 |
+| `docs/sdk/dstatus-plugin-ctx.d.ts` | 后端 `ctx` 能力对象 TypeScript 类型声明（只读副本，供编辑器补全与 JSDoc 引用） |
 | `docs/ui-sdk/v1/` | 页面 SDK 类型声明（`dstatus-plugin-ui.d.ts`）与设计套件样式（`kit.css`）的只读副本，没有主控也能查 |
 | `template/` | 样板「节点备注」：每样能力用一次，复制改名就能开始 |
 | `examples/expiry-watch/` | 更接近真实插件的例子「到期提醒」 |
